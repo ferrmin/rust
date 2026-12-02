@@ -402,6 +402,7 @@ trigger_files = [
     "library/alloc",
     "library/compiler-builtins",
     "library/core",
+    "library/hashbrown",
     "library/panic_abort",
     "library/panic_unwind",
     "library/std",
@@ -922,9 +923,21 @@ decline
 don't know
 """,
 ]
-message_on_remove = "PR #{number}'s beta-nomination has been removed."
 message_on_close = "PR #{number} has been closed. Thanks for participating!"
 message_on_reopen = "PR #{number} has been reopened. Pinging @*T-rustdoc*."
+
+[notify-zulip."beta-nominated".rustdoc-removed]
+required_labels = ["T-rustdoc"]
+excluded_labels = ["beta-accepted"]
+zulip_stream = 266220 # #t-rustdoc
+topic = "beta-nominated: #{number}"
+message_on_remove = "PR #{number}'s beta-nomination has been removed."
+
+[notify-zulip."beta-nominated".rustdoc-processed]
+required_labels = ["T-rustdoc", "beta-accepted"]
+zulip_stream = 266220 # #t-rustdoc
+topic = "beta-nominated: #{number}"
+message_on_remove = "PR #{number}'s beta backport is in progress."
 
 [notify-zulip."beta-accepted".rustdoc]
 required_labels = ["T-rustdoc"]
@@ -954,9 +967,21 @@ decline
 don't know
 """,
 ]
-message_on_remove = "PR #{number}'s stable-nomination has been removed."
 message_on_close = "PR #{number} has been closed. Thanks for participating!"
 message_on_reopen = "PR #{number} has been reopened. Pinging @*T-rustdoc*."
+
+[notify-zulip."stable-nominated".rustdoc-removed]
+required_labels = ["T-rustdoc"]
+excluded_labels = ["stable-accepted"]
+zulip_stream = 266220 # #t-rustdoc
+topic = "stable-nominated: #{number}"
+message_on_remove = "PR #{number}'s stable-nomination has been removed."
+
+[notify-zulip."stable-nominated".rustdoc-processed]
+required_labels = ["T-rustdoc", "stable-accepted"]
+zulip_stream = 266220 # #t-rustdoc
+topic = "stable-nominated: #{number}"
+message_on_remove = "PR #{number}'s stable backport is in progress."
 
 [notify-zulip."stable-accepted".rustdoc]
 required_labels = ["T-rustdoc"]
@@ -992,7 +1017,19 @@ decline
 don't know
 """,
 ]
+
+[notify-zulip."beta-nominated".compiler-removed]
+required_labels = ["T-compiler"]
+excluded_labels = ["beta-accepted"]
+zulip_stream = 474880 # #t-compiler/backports
+topic = "#{number}: beta-nominated"
 message_on_remove = "PR #{number}'s beta-nomination has been removed."
+
+[notify-zulip."beta-nominated".compiler-processed]
+required_labels = ["T-compiler", "beta-accepted"]
+zulip_stream = 474880 # #t-compiler/backports
+topic = "#{number}: beta-nominated"
+message_on_remove = "PR #{number}'s beta backport is in progress."
 
 [notify-zulip."beta-accepted".compiler]
 required_labels = ["T-compiler"]
@@ -1023,7 +1060,19 @@ decline
 don't know
 """,
 ]
+
+[notify-zulip."stable-nominated".compiler-removed]
+required_labels = ["T-compiler"]
+excluded_labels = ["stable-accepted"]
+zulip_stream = 474880 # #t-compiler/backports
+topic = "#{number}: stable-nominated"
 message_on_remove = "PR #{number}'s stable-nomination has been removed."
+
+[notify-zulip."stable-nominated".compiler-processed]
+required_labels = ["T-compiler", "stable-accepted"]
+zulip_stream = 474880 # #t-compiler/backports
+topic = "#{number}: stable-nominated"
+message_on_remove = "PR #{number}'s stable backport is in progress."
 
 [notify-zulip."stable-accepted".compiler]
 required_labels = ["T-compiler"]
@@ -1050,7 +1099,19 @@ decline
 don't know
 """,
 ]
+
+[notify-zulip."beta-nominated".libs-removed]
+required_labels = ["T-libs"]
+excluded_labels = ["beta-accepted"]
+zulip_stream = 542373 # #t-libs/backports
+topic = "#{number}: beta-nominated"
 message_on_remove = "PR #{number}'s beta-nomination has been removed."
+
+[notify-zulip."beta-nominated".libs-processed]
+required_labels = ["T-libs", "beta-accepted"]
+zulip_stream = 542373 # #t-libs/backports
+topic = "#{number}: beta-nominated"
+message_on_remove = "PR #{number}'s beta backport is in progress."
 
 [notify-zulip."beta-accepted".libs]
 required_labels = ["T-libs"]
@@ -1075,7 +1136,19 @@ decline
 don't know
 """,
 ]
+
+[notify-zulip."stable-nominated".libs-removed]
+required_labels = ["T-libs"]
+excluded_labels = ["stable-accepted"]
+zulip_stream = 542373 # #t-libs/backports
+topic = "#{number}: stable-nominated"
 message_on_remove = "PR #{number}'s stable-nomination has been removed."
+
+[notify-zulip."stable-nominated".libs-processed]
+required_labels = ["T-libs", "stable-accepted"]
+zulip_stream = 542373 # #t-libs/backports
+topic = "#{number}: stable-nominated"
+message_on_remove = "PR #{number}'s stable backport is in progress."
 
 [notify-zulip."stable-accepted".libs]
 required_labels = ["T-libs"]
@@ -1102,7 +1175,19 @@ decline
 don't know
 """,
 ]
+
+[notify-zulip."beta-nominated".bootstrap-removed]
+required_labels = ["T-bootstrap"]
+excluded_labels = ["beta-accepted"]
+zulip_stream = 507486 # #t-infra/bootstrap/backports
+topic = "#{number}: beta-nominated"
 message_on_remove = "PR #{number}'s beta-nomination has been removed."
+
+[notify-zulip."beta-nominated".bootstrap-processed]
+required_labels = ["T-bootstrap", "beta-accepted"]
+zulip_stream = 507486 # #t-infra/bootstrap/backports
+topic = "#{number}: beta-nominated"
+message_on_remove = "PR #{number}'s beta backport is in progress."
 
 [notify-zulip."beta-accepted".bootstrap]
 required_labels = ["T-bootstrap"]
@@ -1127,7 +1212,19 @@ decline
 don't know
 """,
 ]
+
+[notify-zulip."stable-nominated".bootstrap-removed]
+required_labels = ["T-bootstrap"]
+excluded_labels = ["stable-accepted"]
+zulip_stream = 507486 # #t-infra/bootstrap/backports
+topic = "#{number}: stable-nominated"
 message_on_remove = "PR #{number}'s stable-nomination has been removed."
+
+[notify-zulip."stable-nominated".bootstrap-processed]
+required_labels = ["T-bootstrap", "stable-accepted"]
+zulip_stream = 507486 # #t-infra/bootstrap/backports
+topic = "#{number}: stable-nominated"
+message_on_remove = "PR #{number}'s stable backport is in progress."
 
 [notify-zulip."stable-accepted".bootstrap]
 required_labels = ["T-bootstrap"]
@@ -1155,7 +1252,19 @@ decline
 don't know
 """,
 ]
+
+[notify-zulip."beta-nominated".rustfmt-removed]
+required_labels = ["T-rustfmt"]
+excluded_labels = ["beta-accepted"]
+zulip_stream = 621384 # #t-rustfmt/backports
+topic = "rust#{number}: beta-nominated"
 message_on_remove = "PR rust#{number}'s beta-nomination has been removed."
+
+[notify-zulip."beta-nominated".rustfmt-processed]
+required_labels = ["T-rustfmt", "beta-accepted"]
+zulip_stream = 621384 # #t-rustfmt/backports
+topic = "rust#{number}: beta-nominated"
+message_on_remove = "PR #{number}'s beta backport is in progress."
 
 [notify-zulip."beta-accepted".rustfmt]
 required_labels = ["T-rustfmt"]
@@ -1181,7 +1290,19 @@ decline
 don't know
 """,
 ]
+
+[notify-zulip."stable-nominated".rustfmt-removed]
+required_labels = ["T-rustfmt"]
+excluded_labels = ["stable-accepted"]
+zulip_stream = 621384 # #t-rustfmt/backports
+topic = "rust#{number}: stable-nominated"
 message_on_remove = "PR rust#{number}'s stable-nomination has been removed."
+
+[notify-zulip."stable-nominated".rustfmt-processed]
+required_labels = ["T-rustfmt", "stable-accepted"]
+zulip_stream = 621384 # #t-rustfmt/backports
+topic = "rust#{number}: stable-nominated"
+message_on_remove = "PR #{number}'s stable backport is in progress."
 
 [notify-zulip."stable-accepted".rustfmt]
 required_labels = ["T-rustfmt"]
@@ -1395,6 +1516,15 @@ making this change to \
 instead.
 """
 cc = ["@calebzulawski", "@programmerjake"]
+
+[mentions."library/hashbrown"]
+message = """
+`hashbrown` is developed in its own repository. If possible, consider \
+making this change to \
+[rust-lang/hashbrown](https://github.com/rust-lang/hashbrown) \
+instead.
+"""
+cc = ["@Amanieu", "@clarfonthey"]
 
 [mentions."library/core/src/unicode/unicode_data.rs"]
 message = """
@@ -1677,13 +1807,6 @@ cc = ["@Zalathar"]
 
 [mentions."src/tools/opt-dist"]
 cc = ["@kobzol"]
-
-[mentions."tests/ui-fulldeps/lexer/unicode-version.run.stdout"]
-message = """If the Unicode version changes are intentional,
-it should also be updated in the reference at
-https://github.com/rust-lang/reference/blob/HEAD/src/identifiers.md.
-"""
-cc = ["@rust-lang/lang-docs"]
 
 [mentions."src/doc/rustc-dev-guide"]
 message = "The rustc-dev-guide subtree was changed. If your future PRs *only* touch the subtree, consider submitting them directly to [rust-lang/rustc-dev-guide](https://github.com/rust-lang/rustc-dev-guide/pulls), which is where the document is primarily maintained (and has faster CI)."

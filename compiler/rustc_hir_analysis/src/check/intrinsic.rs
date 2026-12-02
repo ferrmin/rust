@@ -90,10 +90,7 @@ fn intrinsic_operation_unsafety(tcx: TyCtxt<'_>, intrinsic_id: LocalDefId) -> hi
         | sym::contract_check_ensures
         | sym::contract_check_requires
         | sym::contract_checks
-        | sym::copysignf16
-        | sym::copysignf32
-        | sym::copysignf64
-        | sym::copysignf128
+        | sym::copysign
         | sym::cos
         | sym::ctlz
         | sym::ctpop
@@ -105,9 +102,6 @@ fn intrinsic_operation_unsafety(tcx: TyCtxt<'_>, intrinsic_id: LocalDefId) -> hi
         | sym::fadd_algebraic
         | sym::fdiv_algebraic
         | sym::field_offset
-        | sym::field_representing_type_actual_type_id
-        | sym::field_representing_type_name
-        | sym::field_representing_type_offset
         | sym::floor
         | sym::fma
         | sym::fmul_algebraic
@@ -122,22 +116,10 @@ fn intrinsic_operation_unsafety(tcx: TyCtxt<'_>, intrinsic_id: LocalDefId) -> hi
         | sym::log
         | sym::log2
         | sym::log10
-        | sym::maximum_number_nsz_f16
-        | sym::maximum_number_nsz_f32
-        | sym::maximum_number_nsz_f64
-        | sym::maximum_number_nsz_f128
-        | sym::maximumf16
-        | sym::maximumf32
-        | sym::maximumf64
-        | sym::maximumf128
-        | sym::minimum_number_nsz_f16
-        | sym::minimum_number_nsz_f32
-        | sym::minimum_number_nsz_f64
-        | sym::minimum_number_nsz_f128
-        | sym::minimumf16
-        | sym::minimumf32
-        | sym::minimumf64
-        | sym::minimumf128
+        | sym::maximum
+        | sym::maximum_number_nsz
+        | sym::minimum
+        | sym::minimum_number_nsz
         | sym::mul_with_overflow
         | sym::needs_drop
         | sym::offload
@@ -161,6 +143,7 @@ fn intrinsic_operation_unsafety(tcx: TyCtxt<'_>, intrinsic_id: LocalDefId) -> hi
         | sym::rustc_peek
         | sym::saturating_add
         | sym::saturating_sub
+        | sym::scalbn
         | sym::select_unpredictable
         | sym::sin
         | sym::size_of
@@ -171,19 +154,25 @@ fn intrinsic_operation_unsafety(tcx: TyCtxt<'_>, intrinsic_id: LocalDefId) -> hi
         | sym::trunc
         | sym::type_id
         | sym::type_id_array_len
+        | sym::type_id_docs
+        | sym::type_id_dyn_trait
         | sym::type_id_element_ty
         | sym::type_id_eq
-        | sym::type_id_field_representing_type
+        | sym::type_id_field_representing
+        | sym::type_id_field_representing_field_offset
+        | sym::type_id_field_representing_outer_type_id
         | sym::type_id_fields
         | sym::type_id_function_ptr
         | sym::type_id_generics
         | sym::type_id_is_signed
+        | sym::type_id_name
         | sym::type_id_non_exhaustive
         | sym::type_id_points_mutably
         | sym::type_id_points_to
         | sym::type_id_reflected_attrs
         | sym::type_id_size_of
         | sym::type_id_type_of
+        | sym::type_id_variant_docs
         | sym::type_id_variant_name
         | sym::type_id_variant_non_exhaustive
         | sym::type_id_variant_reflected_attrs
@@ -306,7 +295,19 @@ pub(crate) fn check_intrinsic_type(
         sym::type_id_array_len => (0, 0, vec![type_id_ty()], tcx.types.usize),
         sym::type_id_element_ty => (0, 0, vec![type_id_ty()], Ty::new_option(tcx, type_id_ty())),
         sym::type_id_eq => (0, 0, vec![type_id_ty(), type_id_ty()], tcx.types.bool),
-        sym::type_id_field_representing_type => {
+        sym::type_id_dyn_trait => {
+            let dyn_trait = tcx.require_lang_item(LangItem::DynTrait, span);
+            (
+                0,
+                0,
+                vec![type_id_ty()],
+                Ty::new_option(
+                    tcx,
+                    Ty::new_adt(tcx, tcx.adt_def(dyn_trait), ty::GenericArgs::empty()),
+                ),
+            )
+        }
+        sym::type_id_field_representing => {
             (0, 0, vec![type_id_ty(), tcx.types.usize, tcx.types.usize], type_id_ty())
         }
         sym::type_id_fields => (0, 0, vec![type_id_ty(), tcx.types.usize], tcx.types.usize),
@@ -338,6 +339,26 @@ pub(crate) fn check_intrinsic_type(
         sym::type_id_variant_name => {
             (0, 0, vec![type_id_ty(), tcx.types.usize], Ty::new_static_str(tcx))
         }
+        sym::type_id_variant_docs => (
+            0,
+            0,
+            vec![type_id_ty(), tcx.types.usize],
+            Ty::new_imm_ref(
+                tcx,
+                tcx.lifetimes.re_static,
+                Ty::new_slice(tcx, Ty::new_static_str(tcx)),
+            ),
+        ),
+        sym::type_id_docs => (
+            0,
+            0,
+            vec![type_id_ty()],
+            Ty::new_imm_ref(
+                tcx,
+                tcx.lifetimes.re_static,
+                Ty::new_slice(tcx, Ty::new_static_str(tcx)),
+            ),
+        ),
         sym::type_id_variant_non_exhaustive => {
             (0, 0, vec![type_id_ty(), tcx.types.usize], tcx.types.bool)
         }
@@ -359,11 +380,11 @@ pub(crate) fn check_intrinsic_type(
             0,
             0,
             vec![type_id_ty()],
-            tcx.type_of(tcx.lang_items().type_struct().unwrap()).no_bound_vars().unwrap(),
+            tcx.type_of(tcx.lang_items().type_kind().unwrap()).no_bound_vars().unwrap(),
         ),
-        sym::field_representing_type_actual_type_id => (0, 0, vec![type_id_ty()], type_id_ty()),
-        sym::field_representing_type_name => (0, 0, vec![type_id_ty()], Ty::new_static_str(tcx)),
-        sym::field_representing_type_offset => (0, 0, vec![type_id_ty()], tcx.types.usize),
+        sym::type_id_field_representing_outer_type_id => (0, 0, vec![type_id_ty()], type_id_ty()),
+        sym::type_id_field_representing_field_offset => (0, 0, vec![type_id_ty()], tcx.types.usize),
+        sym::type_id_name => (0, 0, vec![type_id_ty()], Ty::new_static_str(tcx)),
         sym::type_id_non_exhaustive => (0, 0, vec![type_id_ty()], tcx.types.bool),
         sym::type_id_generics => (
             0,
@@ -449,34 +470,14 @@ pub(crate) fn check_intrinsic_type(
         | sym::round
         | sym::sqrt => (1, 0, vec![param(0)], param(0)),
 
-        sym::minimum_number_nsz_f16 => (0, 0, vec![tcx.types.f16, tcx.types.f16], tcx.types.f16),
-        sym::minimum_number_nsz_f32 => (0, 0, vec![tcx.types.f32, tcx.types.f32], tcx.types.f32),
-        sym::minimum_number_nsz_f64 => (0, 0, vec![tcx.types.f64, tcx.types.f64], tcx.types.f64),
-        sym::minimum_number_nsz_f128 => {
-            (0, 0, vec![tcx.types.f128, tcx.types.f128], tcx.types.f128)
-        }
+        sym::copysign
+        | sym::minimum
+        | sym::maximum
+        | sym::minimum_number_nsz
+        | sym::maximum_number_nsz => (1, 0, vec![param(0), param(0)], param(0)),
 
-        sym::minimumf16 => (0, 0, vec![tcx.types.f16, tcx.types.f16], tcx.types.f16),
-        sym::minimumf32 => (0, 0, vec![tcx.types.f32, tcx.types.f32], tcx.types.f32),
-        sym::minimumf64 => (0, 0, vec![tcx.types.f64, tcx.types.f64], tcx.types.f64),
-        sym::minimumf128 => (0, 0, vec![tcx.types.f128, tcx.types.f128], tcx.types.f128),
-
-        sym::maximum_number_nsz_f16 => (0, 0, vec![tcx.types.f16, tcx.types.f16], tcx.types.f16),
-        sym::maximum_number_nsz_f32 => (0, 0, vec![tcx.types.f32, tcx.types.f32], tcx.types.f32),
-        sym::maximum_number_nsz_f64 => (0, 0, vec![tcx.types.f64, tcx.types.f64], tcx.types.f64),
-        sym::maximum_number_nsz_f128 => {
-            (0, 0, vec![tcx.types.f128, tcx.types.f128], tcx.types.f128)
-        }
-
-        sym::maximumf16 => (0, 0, vec![tcx.types.f16, tcx.types.f16], tcx.types.f16),
-        sym::maximumf32 => (0, 0, vec![tcx.types.f32, tcx.types.f32], tcx.types.f32),
-        sym::maximumf64 => (0, 0, vec![tcx.types.f64, tcx.types.f64], tcx.types.f64),
-        sym::maximumf128 => (0, 0, vec![tcx.types.f128, tcx.types.f128], tcx.types.f128),
-
-        sym::copysignf16 => (0, 0, vec![tcx.types.f16, tcx.types.f16], tcx.types.f16),
-        sym::copysignf32 => (0, 0, vec![tcx.types.f32, tcx.types.f32], tcx.types.f32),
-        sym::copysignf64 => (0, 0, vec![tcx.types.f64, tcx.types.f64], tcx.types.f64),
-        sym::copysignf128 => (0, 0, vec![tcx.types.f128, tcx.types.f128], tcx.types.f128),
+        sym::scalbn => (1, 0, vec![param(0), tcx.types.i32], param(0)),
+        sym::ilogb => (1, 0, vec![param(0)], tcx.types.i32),
 
         sym::powf => (1, 0, vec![param(0), param(0)], param(0)),
 

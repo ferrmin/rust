@@ -715,10 +715,6 @@ impl CommandLineStep for Llvm {
         configure_cmake(builder, target, &mut cfg, true, ldflags, CcFlags::default(), &[]);
         configure_llvm(builder, target, &mut cfg);
 
-        for (key, val) in &builder.config.llvm_build_config {
-            cfg.define(key, val);
-        }
-
         if builder.config.dry_run() {
             return output;
         }
@@ -1160,6 +1156,10 @@ fn configure_llvm(builder: &Builder<'_>, target: TargetSelection, cfg: &mut cmak
 
     if builder.config.llvm_allow_old_toolchain {
         cfg.define("LLVM_TEMPORARILY_ALLOW_OLD_TOOLCHAIN", "YES");
+    }
+
+    for (key, val) in &builder.config.llvm_build_config {
+        cfg.define(key, val);
     }
 }
 
@@ -1708,8 +1708,17 @@ impl CommandLineStep for Lld {
 
         let out_dir = builder.out.join(target).join("lld");
 
-        let lld_stamp = BuildStamp::new(&out_dir).with_prefix("lld");
-        if lld_stamp.path().exists() {
+        static STAMP_HASH_MEMO: OnceLock<String> = OnceLock::new();
+        let smart_stamp_hash = STAMP_HASH_MEMO.get_or_init(|| {
+            generate_smart_stamp_hash(
+                builder,
+                &builder.config.src.join("src/llvm-project"),
+                builder.in_tree_llvm_info.sha().unwrap_or_default(),
+            )
+        });
+
+        let lld_stamp = BuildStamp::new(&out_dir).with_prefix("lld").add_stamp(smart_stamp_hash);
+        if lld_stamp.is_up_to_date() {
             return out_dir;
         }
 

@@ -4,7 +4,7 @@ use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 use std::{assert_matches, iter, ptr};
 
-use libc::{c_longlong, c_uint};
+use libc::c_uint;
 use rustc_abi::{Align, Endian, Layout, NumScalableVectors, Size};
 use rustc_ast::{IntTy, UintTy};
 use rustc_codegen_ssa::debuginfo::type_names::{VTableNameKind, cpp_like_debuginfo};
@@ -111,11 +111,25 @@ fn build_fixed_size_array_di_node<'ll, 'tcx>(
 
     let (size, align) = cx.spanned_size_and_align_of(array_type, span);
 
-    let upper_bound = len
-        .try_to_target_usize(cx.tcx)
-        .expect("expected monomorphic const in codegen") as c_longlong;
+    let len = len.try_to_target_usize(cx.tcx).expect("expected monomorphic const in codegen");
 
-    let subrange = unsafe { llvm::LLVMDIBuilderGetOrCreateSubrange(DIB(cx), 0, upper_bound) };
+    let subrange = if let Ok(count) = len.try_into() {
+        unsafe { llvm::LLVMDIBuilderGetOrCreateSubrange(DIB(cx), 0, count) }
+    } else {
+        // ZST arrays can have a length that doesn't fit in i64, so then we use an expression.
+        let expr = [dwarf_const::DW_OP_constu, len];
+        unsafe {
+            let count = llvm::LLVMDIBuilderCreateExpression(DIB(cx), expr.as_ptr(), expr.len());
+            llvm::LLVMRustDIGetOrCreateSubrange(
+                DIB(cx),
+                Some(count),
+                llvm::LLVMValueAsMetadata(cx.const_i64(0)),
+                /* UB (upper bound) */ None,
+                /* Stride */ None,
+            )
+        }
+    };
+
     let subscripts = &[subrange];
 
     let di_node = unsafe {
@@ -154,20 +168,24 @@ fn build_pointer_or_reference_di_node<'ll, 'tcx>(
         cx.size_and_align_of(Ty::new_mut_ptr(cx.tcx, pointee_type))
     );
 
-    let pointee_type_di_node = match pointee_type.kind() {
-        // `&[T]` will look like `{ data_ptr: *const T, length: usize }`
-        ty::Slice(element_type) => spanned_type_di_node(cx, *element_type, span),
-        // `&str` will look like `{ data_ptr: *const u8, length: usize }`
-        ty::Str => type_di_node(cx, cx.tcx.types.u8),
+    let pointee_type_di_node = Some(pointee_type)
+        // LLVM defines `void*` using NULL (so `None`) for the pointee type arg, see:
+        // https://github.com/llvm/llvm-project/blob/llvmorg-23.1.6/llvm/docs/LangRef.md?plain=1#L6819
+        .filter(|pt_ty| !pt_ty.is_c_void(cx.tcx))
+        .map(|pt_ty| match pt_ty.kind() {
+            // `&[T]` will look like `{ data_ptr: *const T, length: usize }`
+            ty::Slice(element_type) => spanned_type_di_node(cx, *element_type, span),
+            // `&str` will look like `{ data_ptr: *const u8, length: usize }`
+            ty::Str => type_di_node(cx, cx.tcx.types.u8),
 
-        // `&dyn K` will look like `{ pointer: _, vtable: _}`
-        // any Adt `Foo` containing an unsized type (eg `&[_]` or `&dyn _`)
-        //   will look like `{ data_ptr: *const Foo, length: usize }`
-        // and thin pointers `&Foo` will just look like `*const Foo`.
-        //
-        // in all those cases, we just use the pointee_type
-        _ => spanned_type_di_node(cx, pointee_type, span),
-    };
+            // `&dyn K` will look like `{ pointer: _, vtable: _}`
+            // any Adt `Foo` containing an unsized type (eg `&[_]` or `&dyn _`)
+            //   will look like `{ data_ptr: *const Foo, length: usize }`
+            // and thin pointers `&Foo` will just look like `*const Foo`.
+            //
+            // in all those cases, we just use the pointee_type
+            _ => spanned_type_di_node(cx, pointee_type, span),
+        });
 
     return_if_di_node_created_in_meantime!(cx, unique_type_id);
 
@@ -329,7 +347,7 @@ fn build_subroutine_type_di_node<'ll, 'tcx>(
         ty::FnPtr(..) => (cx.tcx.data_layout.pointer_size(), cx.tcx.data_layout.pointer_align()),
         _ => unreachable!(),
     };
-    let di_node = create_pointer_type(cx, fn_di_node, size, align, &name);
+    let di_node = create_pointer_type(cx, Some(fn_di_node), size, align, &name);
 
     DINodeCreationResult::new(di_node, false)
 }
@@ -351,7 +369,7 @@ pub(super) fn create_subroutine_type<'ll>(
 
 fn create_pointer_type<'ll>(
     cx: &CodegenCx<'ll, '_>,
-    pointee_ty: &'ll llvm::Metadata,
+    pointee_ty: Option<&'ll llvm::Metadata>,
     size: Size,
     align: Align,
     name: &str,
@@ -1246,7 +1264,7 @@ fn build_scalable_vector_di_node<'ll, 'tcx>(
             di_builder,
             /* CountNode */ None,
             llvm::LLVMValueAsMetadata(cx.const_i64(0)),
-            upper,
+            Some(upper),
             /* Stride */ None,
         );
         let subscripts = create_DIArray(di_builder, &[Some(subrange)]);
@@ -1735,10 +1753,59 @@ fn find_vtable_behind_cast<'ll>(vtable: Value<'ll>) -> Value<'ll> {
     vtable
 }
 
+/// From where can virtual calls using this vtable be made?
+///
+/// See also <https://llvm.org/docs/TypeMetadata.html#vcall-visibility-metadata>.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum VCallVisibility {
+    /// Virtual function calls using this vtable could be made from external code.
+    Public = 0,
+    /// All virtual function calls which might use this vtable are in the current LTO unit,
+    /// meaning they will be in the current module once LTO linking has been performed.
+    LinkageUnit = 1,
+    /// All virtual function calls which might use this vtable are in the current module.
+    TranslationUnit = 2,
+}
+
+impl VCallVisibility {
+    fn for_trait<'ll, 'tcx>(
+        cx: &CodegenCx<'ll, 'tcx>,
+        trait_ref: &ExistentialTraitRef<'tcx>,
+    ) -> Self {
+        let lto = cx.sess().lto();
+        let trait_vis = cx.tcx.visibility(trait_ref.def_id);
+        let cgus = cx.sess().codegen_units().as_usize();
+        let single_cgu = cgus == 1;
+
+        // Because LLVM requires full LTO for the virtual function elimination optimization to
+        // apply, only the `Lto::Fat` cases are relevant currently.
+        match (lto, trait_vis, single_cgu) {
+            // If there is not LTO and the visibility in public, we have to assume that the vtable
+            // can be seen from anywhere. With multiple CGUs, the vtable is quasi-public.
+            (Lto::No | Lto::ThinLocal, Visibility::Public, _)
+            | (Lto::No, Visibility::Restricted(_), false) => VCallVisibility::Public,
+            // With LTO and a quasi-public visibility, the usages of the functions of the vtable are
+            // all known by the `LinkageUnit`.
+            // FIXME: LLVM only supports this optimization for `Lto::Fat` currently. Once it also
+            // supports `Lto::Thin` the `VCallVisibility` may have to be adjusted for those.
+            (Lto::Fat | Lto::Thin, Visibility::Public, _)
+            | (Lto::ThinLocal | Lto::Thin | Lto::Fat, Visibility::Restricted(_), false) => {
+                VCallVisibility::LinkageUnit
+            }
+            // If there is only one CGU, private vtables can only be seen by that CGU/translation
+            // unit and therefore we know of all usages of functions in the vtable.
+            (_, Visibility::Restricted(_), true) => VCallVisibility::TranslationUnit,
+        }
+    }
+}
+
+/// Apply the virtual call visibility metadata to the vtable.
+///
+/// Adds a !type annotation for every trait in the trait hierarchy, and a !vcall_visibility
+/// annotation based on the most visible trait in the hierarchy.
 pub(crate) fn apply_vcall_visibility_metadata<'ll, 'tcx>(
     cx: &CodegenCx<'ll, 'tcx>,
-    ty: Ty<'tcx>,
-    trait_ref: Option<ExistentialTraitRef<'tcx>>,
+    trait_hierarchy: &[ExistentialTraitRef<'tcx>],
     vtable: Value<'ll>,
 ) {
     // FIXME(flip1995): The virtual function elimination optimization only works with full LTO in
@@ -1747,51 +1814,29 @@ pub(crate) fn apply_vcall_visibility_metadata<'ll, 'tcx>(
         return;
     }
 
-    enum VCallVisibility {
-        Public = 0,
-        LinkageUnit = 1,
-        TranslationUnit = 2,
-    }
-
-    let Some(trait_ref) = trait_ref else { return };
-
-    // Unwrap potential addrspacecast
-    let vtable = find_vtable_behind_cast(vtable);
-    let trait_ref_self = trait_ref.with_self_ty(cx.tcx, ty);
-    let trait_def_id = trait_ref_self.def_id;
-    let trait_vis = cx.tcx.visibility(trait_def_id);
-
-    let cgus = cx.sess().codegen_units().as_usize();
-    let single_cgu = cgus == 1;
-
-    let lto = cx.sess().lto();
-
-    // Since LLVM requires full LTO for the virtual function elimination optimization to apply,
-    // only the `Lto::Fat` cases are relevant currently.
-    let vcall_visibility = match (lto, trait_vis, single_cgu) {
-        // If there is not LTO and the visibility in public, we have to assume that the vtable can
-        // be seen from anywhere. With multiple CGUs, the vtable is quasi-public.
-        (Lto::No | Lto::ThinLocal, Visibility::Public, _)
-        | (Lto::No, Visibility::Restricted(_), false) => VCallVisibility::Public,
-        // With LTO and a quasi-public visibility, the usages of the functions of the vtable are
-        // all known by the `LinkageUnit`.
-        // FIXME: LLVM only supports this optimization for `Lto::Fat` currently. Once it also
-        // supports `Lto::Thin` the `VCallVisibility` may have to be adjusted for those.
-        (Lto::Fat | Lto::Thin, Visibility::Public, _)
-        | (Lto::ThinLocal | Lto::Thin | Lto::Fat, Visibility::Restricted(_), false) => {
-            VCallVisibility::LinkageUnit
-        }
-        // If there is only one CGU, private vtables can only be seen by that CGU/translation unit
-        // and therefore we know of all usages of functions in the vtable.
-        (_, Visibility::Restricted(_), true) => VCallVisibility::TranslationUnit,
+    // Find the smallest "scope" from which virtual calls using this vtable can be made.
+    let Some(vcall_visibility) =
+        trait_hierarchy.iter().map(|trait_ref| VCallVisibility::for_trait(cx, trait_ref)).min()
+    else {
+        return;
     };
 
-    let trait_ref_typeid = typeid_for_trait_ref(cx.tcx, trait_ref);
-    let typeid = cx.create_metadata(trait_ref_typeid.as_bytes());
+    // Unwrap a potential addrspacecast.
+    let vtable = find_vtable_behind_cast(vtable);
 
-    let type_ = [llvm::LLVMValueAsMetadata(cx.const_usize(0)), typeid];
-    cx.global_add_metadata_node(vtable, llvm::MD_type, &type_);
+    // The start of a Rust vtable is at offset 0 of a `&dyn T`'s address.
+    let vtable_offset = 0;
 
+    // Add `!type !{i64 0, !"typeid"}` to the vtable for each trait in the hierarchy.
+    for trait_ref in trait_hierarchy {
+        let trait_ref_typeid = typeid_for_trait_ref(cx.tcx, *trait_ref);
+        let typeid = cx.create_metadata(trait_ref_typeid.as_bytes());
+
+        let type_ = [llvm::LLVMValueAsMetadata(cx.const_u64(vtable_offset)), typeid];
+        cx.global_add_metadata_node(vtable, llvm::MD_type, &type_);
+    }
+
+    // Add `!vcall_visibility !{i64 vis}` to the vtable.
     let vcall_visibility = [llvm::LLVMValueAsMetadata(cx.const_u64(vcall_visibility as u64))];
     cx.global_set_metadata_node(vtable, llvm::MD_vcall_visibility, &vcall_visibility);
 }

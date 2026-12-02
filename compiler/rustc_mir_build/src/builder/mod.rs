@@ -27,6 +27,7 @@ use rustc_apfloat::ieee::{Double, Half, Quad, Single};
 use rustc_attr_ir::find_attr;
 use rustc_data_structures::fx::FxHashMap;
 use rustc_data_structures::sorted_map::SortedIndexMultiMap;
+use rustc_data_structures::thin_vec::{ThinVec, thin_vec};
 use rustc_errors::ErrorGuaranteed;
 use rustc_hir::def::DefKind;
 use rustc_hir::def_id::LocalDefId;
@@ -394,11 +395,11 @@ impl LocalsForNode {
 
 #[derive(Debug, Clone)]
 pub(crate) struct UnterminatedBlockData<'tcx> {
-    statements: Vec<Statement<'tcx>>,
+    statements: ThinVec<Statement<'tcx>>,
     is_cleanup: bool,
 }
 impl<'tcx> UnterminatedBlockData<'tcx> {
-    fn new(statements: Vec<Statement<'tcx>>, is_cleanup: bool) -> Self {
+    fn new(statements: ThinVec<Statement<'tcx>>, is_cleanup: bool) -> Self {
         UnterminatedBlockData { statements, is_cleanup }
     }
 }
@@ -414,8 +415,8 @@ mod size_asserts {
     // because it makes the final transition to `IndexVec<BasicBlock, BasicBlockData<'tcx>>`
     // cheaper. If those type layouts differ, we get a perf regression.
     // See benchmarks in https://github.com/rust-lang/rust/pull/165611 for more info.
-    static_assert_size!(BasicBlockData<'_>, 136);
-    static_assert_size!(CFGBlock<'_>, 136);
+    static_assert_size!(BasicBlockData<'_>, 120);
+    static_assert_size!(CFGBlock<'_>, 120);
 }
 
 #[derive(Debug, Clone)]
@@ -832,8 +833,13 @@ fn mir_for_direct_const<'tcx>(tcx: TyCtxt<'tcx>, def_id: LocalDefId) -> Body<'tc
             let kind = ty::AliasConstKind::Free { def_id: def_id.into() };
             ty::AliasConst::new(tcx, kind, args)
         }
-        DefKind::AssocConst => {
-            if let Some(trait_item_def_id) = tcx.trait_item_of(def_id) {
+        DefKind::AssocConst => match tcx.associated_item(def_id).container {
+            ty::AssocContainer::Trait => {
+                let args = ty::GenericArgs::identity_for_item(tcx, def_id);
+                let kind = ty::AliasConstKind::Projection { def_id: def_id.into() };
+                ty::AliasConst::new(tcx, kind, args)
+            }
+            ty::AssocContainer::TraitImpl(Ok(trait_item_def_id)) => {
                 // HACK(khyperia): The trait solver does not support Projection aliases to impl item
                 // def_ids. So, instead, unresolve the impl back to the trait item's def_id, and
                 // construct a Self arg that will resolve us back to the same impl.
@@ -846,12 +852,14 @@ fn mir_for_direct_const<'tcx>(tcx: TyCtxt<'tcx>, def_id: LocalDefId) -> Body<'tc
                 let args = impl_args.rebase_onto(tcx, parent, trait_ref.args);
                 let kind = ty::AliasConstKind::Projection { def_id: trait_item_def_id };
                 ty::AliasConst::new(tcx, kind, args)
-            } else {
+            }
+            ty::AssocContainer::TraitImpl(Err(guar)) => return construct_error(tcx, def_id, guar),
+            ty::AssocContainer::InherentImpl => {
                 let args = ty::GenericArgs::identity_for_item(tcx, def_id);
                 let kind = ty::AliasConstKind::InherentImpl { def_id: def_id.into() };
                 ty::AliasConst::new(tcx, kind, args)
             }
-        }
+        },
         def_kind => span_bug!(tcx.def_span(def_id), "unexpected def_kind {def_kind:?}"),
     };
     let ty_const = ty::Const::new_alias(tcx, ty::IsRigid::No, alias_const);
@@ -861,7 +869,7 @@ fn mir_for_direct_const<'tcx>(tcx: TyCtxt<'tcx>, def_id: LocalDefId) -> Body<'tc
     let statement_kind = StatementKind::Assign(Box::new((Place::return_place(), rvalue)));
     let statement = Statement::new(source_info, statement_kind);
     let terminator = Terminator { source_info, kind: TerminatorKind::Return };
-    let block = BasicBlockData::new_stmts(vec![statement], terminator, false);
+    let block = BasicBlockData::new_stmts(thin_vec![statement], terminator, false);
     let basic_blocks = IndexVec::from_elem_n(block, 1);
 
     Body::new(
@@ -976,14 +984,6 @@ impl<'a, 'tcx> Builder<'a, 'tcx> {
             None,
         );
         body.coverage_early_info = self.coverage_info.map(|b| b.into_done());
-
-        let writer = pretty::MirWriter::new(self.tcx);
-        for (index, block) in body.basic_blocks.iter().enumerate() {
-            if block.terminator.is_none() {
-                writer.write_mir_fn(&body, &mut std::io::stdout()).unwrap();
-                span_bug!(self.fn_span, "no terminator on block {:?}", index);
-            }
-        }
 
         body
     }
@@ -1161,9 +1161,7 @@ impl<'a, 'tcx> Builder<'a, 'tcx> {
             self.source_scope = source_scope;
         }
 
-        if self.tcx.intrinsic(self.def_id).is_some_and(|i| i.must_be_overridden)
-            || self.tcx.is_sdylib_interface_build()
-        {
+        if self.tcx.is_sdylib_interface_build() {
             let source_info = self.source_info(rustc_span::DUMMY_SP);
             self.cfg.terminate(block, source_info, TerminatorKind::Unreachable);
             self.cfg.start_new_block().unit()

@@ -35,8 +35,8 @@ use crate::attributes;
 use crate::common::Funclet;
 use crate::context::{CodegenCx, FullCx, GenericCx, SCx};
 use crate::llvm::{
-    self, AtomicOrdering, AtomicRmwBinOp, BasicBlock, FromGeneric, GEPNoWrapFlags, Metadata, TRUE,
-    ToLlvmBool, Type, TypeKind, Value,
+    self, AtomicOrdering, AtomicRmwBinOp, BasicBlock, FromGeneric, FunctionSignature,
+    GEPNoWrapFlags, Metadata, TRUE, ToLlvmBool, Type, TypeKind, Value,
 };
 use crate::type_of::LayoutLlvmExt;
 
@@ -60,14 +60,14 @@ impl<'a, 'll, CX: Borrow<SCx<'ll>>> Drop for GenericBuilder<'a, 'll, CX> {
 impl<'a, 'll> SBuilder<'a, 'll> {
     pub(crate) fn call(
         &mut self,
-        llty: Type<'ll>,
+        llty: FunctionSignature<'ll>,
         llfn: Value<'ll>,
         args: &[Value<'ll>],
         funclet: Option<&Funclet<'ll>>,
     ) -> Value<'ll> {
         debug!("call {:?} with args ({:?})", llfn, args);
 
-        let args = self.check_call("call", llty, llfn, args);
+        let args = self.check_call(llty, llfn, args);
         let funclet_bundle = funclet.map(|funclet| funclet.bundle());
         let mut bundles: SmallVec<[_; 2]> = SmallVec::new();
         if let Some(funclet_bundle) = funclet_bundle {
@@ -146,7 +146,7 @@ impl<'a, 'll, CX: Borrow<SCx<'ll>>> GenericBuilder<'a, 'll, CX> {
     // to manually do that. FIXME(offload): improve the genericCx and add more llvm wrappers to
     // handle this.
     pub(crate) fn direct_alloca(&mut self, size: Size, align: Align, name: &str) -> Value<'ll> {
-        let ty = self.cx.type_array(self.cx.type_i8(), size.bytes());
+        let ty = self.cx.type_byte_array(size);
         let val = unsafe {
             let alloca = llvm::LLVMBuildAlloca(self.llbuilder(), ty, UNNAMED);
             llvm::LLVMSetAlignment(alloca, align.bytes() as c_uint);
@@ -170,7 +170,7 @@ impl<'a, 'll, CX: Borrow<SCx<'ll>>> GenericBuilder<'a, 'll, CX> {
             // LLVM prefers `i8` as the canonical form for a single-byte GEP.
             self.cx.type_i8()
         } else {
-            self.cx.type_array(self.cx.type_i8(), stride.bytes())
+            self.cx.type_byte_array(stride)
         };
         let indices = &[index];
         unsafe {
@@ -461,7 +461,7 @@ impl<'a, 'll, 'tcx> BuilderMethods<'a, 'tcx> for Builder<'a, 'll, 'tcx> {
 
     fn invoke(
         &mut self,
-        llty: Type<'ll>,
+        llty: FunctionSignature<'ll>,
         fn_attrs: Option<&CodegenFnAttrs>,
         fn_abi: Option<&FnAbi<'tcx, Ty<'tcx>>>,
         llfn: Value<'ll>,
@@ -483,7 +483,7 @@ impl<'a, 'll, 'tcx> BuilderMethods<'a, 'tcx> for Builder<'a, 'll, 'tcx> {
             }
         };
         debug!("invoke {:?} with args ({:?})", llfn, args);
-        let args = self.check_call("invoke", llty, llfn, &args);
+        let args = self.check_call(llty, llfn, &args);
         let funclet_bundle = funclet.map(|funclet| funclet.bundle());
         let mut bundles: SmallVec<[_; 2]> = SmallVec::new();
         if let Some(funclet_bundle) = funclet_bundle {
@@ -769,7 +769,7 @@ impl<'a, 'll, 'tcx> BuilderMethods<'a, 'tcx> for Builder<'a, 'll, 'tcx> {
             }
 
             match scalar.primitive() {
-                abi::Primitive::Int(..) => {
+                abi::Primitive::Bool | abi::Primitive::Int(..) => {
                     if !scalar.is_always_valid(bx) {
                         bx.range_metadata(load, scalar.valid_range(bx));
                     }
@@ -1433,7 +1433,7 @@ impl<'a, 'll, 'tcx> BuilderMethods<'a, 'tcx> for Builder<'a, 'll, 'tcx> {
 
     fn call(
         &mut self,
-        llty: Type<'ll>,
+        llty: FunctionSignature<'ll>,
         caller_attrs: Option<&CodegenFnAttrs>,
         fn_abi: Option<&FnAbi<'tcx, Ty<'tcx>>>,
         llfn: Value<'ll>,
@@ -1453,7 +1453,7 @@ impl<'a, 'll, 'tcx> BuilderMethods<'a, 'tcx> for Builder<'a, 'll, 'tcx> {
             }
         };
         debug!("call {:?} with args ({:?})", llfn, args);
-        let args = self.check_call("call", llty, llfn, &args);
+        let args = self.check_call(llty, llfn, &args);
         let funclet_bundle = funclet.map(|funclet| funclet.bundle());
         let mut bundles: SmallVec<[_; 2]> = SmallVec::new();
         if let Some(funclet_bundle) = funclet_bundle {
@@ -1495,7 +1495,7 @@ impl<'a, 'll, 'tcx> BuilderMethods<'a, 'tcx> for Builder<'a, 'll, 'tcx> {
 
     fn tail_call(
         &mut self,
-        llty: Self::Type,
+        llty: Self::FunctionSignature,
         caller_attrs: Option<&CodegenFnAttrs>,
         fn_abi: &FnAbi<'tcx, Ty<'tcx>>,
         llfn: Self::Value,
@@ -1531,6 +1531,14 @@ impl<'a, 'll, 'tcx> BuilderMethods<'a, 'tcx> for Builder<'a, 'll, 'tcx> {
         // Cleanup is always the cold path.
         let cold_inline = llvm::AttributeKind::Cold.create_attr(self.llcx);
         attributes::apply_to_callsite(llret, llvm::AttributePlace::Function, &[cold_inline]);
+    }
+}
+
+impl<'ll> Builder<'_, 'll, '_> {
+    /// Freeze the value, replacing `undef` with an arbitrary but fixed value.
+    /// See <https://llvm.org/docs/LangRef.html#i-freeze>.
+    pub(crate) fn freeze(&mut self, value: Value<'ll>) -> Value<'ll> {
+        unsafe { llvm::LLVMBuildFreeze(self.llbuilder(), value, UNNAMED) }
     }
 }
 
@@ -1571,30 +1579,27 @@ impl<'a, 'll, 'tcx> Builder<'a, 'll, 'tcx> {
         let filename_ptr = cx.static_addr_of_impl(filename_val, Align::ONE, None);
 
         // SourceLocation UBSan struct: { const char *filename, uint32_t line, uint32_t column }
-        let source_location = cx.const_struct(
-            &[
-                filename_ptr,
-                cx.const_u32(loc.line as u32),
-                // UBSan columns are 1-based
-                cx.const_u32(loc.col.0 as u32 + 1),
-            ],
-            false, // packed = false
-        );
+        let source_location = cx.const_struct(&[
+            filename_ptr,
+            cx.const_u32(loc.line as u32),
+            // UBSan columns are 1-based
+            cx.const_u32(loc.col.0 as u32 + 1),
+        ]);
 
         let ty_name = format!("{}\0", expected_ty);
         let ty_name_val = cx.const_bytes(ty_name.as_bytes());
 
         // TypeDescriptor UBSan struct: { uint16_t TypeKind, uint16_t TypeInfo, const char *TypeName }
         let type_descriptor =
-            cx.const_struct(&[cx.const_i16(0xffffu16 as i16), cx.const_i16(0), ty_name_val], false);
+            cx.const_struct(&[cx.const_i16(0xffffu16 as i16), cx.const_i16(0), ty_name_val]);
 
         let type_descriptor_ptr =
             cx.static_addr_of_impl(type_descriptor, Align::from_bytes(2).unwrap(), None);
 
         // CFICheckFailData UBSan struct: { uint8_t CheckKind, SourceLocation Loc, TypeDescriptor *Type }
-        let cfi_check_fail_data = cx
-            .const_struct(&[cx.const_u8(check_kind), source_location, type_descriptor_ptr], false);
-        let align = tcx.data_layout.aggregate_align;
+        let cfi_check_fail_data =
+            cx.const_struct(&[cx.const_u8(check_kind), source_location, type_descriptor_ptr]);
+        let align = Align::ONE;
 
         // Returns the final opaque pointer to the struct to be passed to __ubsan_handle_cfi_check_fail
         cx.static_addr_of_mut(cfi_check_fail_data, align, Some("__ubsan_cfi_check_fail_data"))
@@ -1799,16 +1804,10 @@ impl<'a, 'll, CX: Borrow<SCx<'ll>>> GenericBuilder<'a, 'll, CX> {
 
     pub(crate) fn check_call<'b>(
         &mut self,
-        typ: &str,
-        fn_ty: Type<'ll>,
+        fn_ty: FunctionSignature<'ll>,
         llfn: Value<'ll>,
         args: &'b [Value<'ll>],
     ) -> Cow<'b, [Value<'ll>]> {
-        assert!(
-            self.cx.type_kind(fn_ty) == TypeKind::Function,
-            "builder::{typ} not passed a function, but {fn_ty:?}"
-        );
-
         let param_tys = self.cx.func_params_types(fn_ty);
 
         let all_args_match = iter::zip(&param_tys, args.iter().map(|&v| self.cx.val_ty(v)))
@@ -1836,10 +1835,6 @@ impl<'a, 'll, CX: Borrow<SCx<'ll>>> GenericBuilder<'a, 'll, CX> {
             .collect();
 
         Cow::Owned(casted_args)
-    }
-
-    pub(crate) fn va_arg(&mut self, list: Value<'ll>, ty: Type<'ll>) -> Value<'ll> {
-        unsafe { llvm::LLVMBuildVAArg(self.llbuilder(), list, ty, UNNAMED) }
     }
 }
 
@@ -1910,7 +1905,7 @@ impl<'a, 'll, 'tcx> Builder<'a, 'll, 'tcx> {
 
     pub(crate) fn callbr(
         &mut self,
-        llty: Type<'ll>,
+        llty: FunctionSignature<'ll>,
         fn_attrs: Option<&CodegenFnAttrs>,
         fn_abi: Option<&FnAbi<'tcx, Ty<'tcx>>>,
         llfn: Value<'ll>,
@@ -1922,7 +1917,7 @@ impl<'a, 'll, 'tcx> Builder<'a, 'll, 'tcx> {
     ) -> Value<'ll> {
         debug!("invoke {:?} with args ({:?})", llfn, args);
 
-        let args = self.check_call("callbr", llty, llfn, args);
+        let args = self.check_call(llty, llfn, args);
         let funclet_bundle = funclet.map(|funclet| funclet.bundle());
         let mut bundles: SmallVec<[_; 2]> = SmallVec::new();
         if let Some(funclet_bundle) = funclet_bundle {

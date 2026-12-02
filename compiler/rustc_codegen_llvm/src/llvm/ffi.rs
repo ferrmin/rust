@@ -21,7 +21,8 @@ use bitflags::bitflags;
 use libc::{c_char, c_int, c_uchar, c_uint, c_ulonglong, c_void, size_t};
 
 pub(crate) use self::branded::{
-    Context, ContextRaw, Module, ModuleRaw, Type, Value, wrap_llcx, wrap_llmod,
+    Attribute, Context, ContextRaw, FunctionSignature, Module, ModuleRaw, Type, Value, wrap_llcx,
+    wrap_llmod,
 };
 use super::RustString;
 use super::debuginfo::{
@@ -707,7 +708,6 @@ struct InvariantOpaque<'a> {
 
 unsafe extern "C" {
     pub(crate) type ConstantInt;
-    pub(crate) type Attribute;
     pub(crate) type Metadata;
     pub(crate) type BasicBlock;
     pub(crate) type Comdat;
@@ -918,7 +918,7 @@ unsafe extern "C" {
 
     /// Create the specified uniqued inline asm string. See `InlineAsm::get()`.
     pub(crate) fn LLVMGetInlineAsm<'ll>(
-        Ty: Type<'ll>,
+        Ty: FunctionSignature<'ll>,
         AsmString: *const c_uchar, // See "PTR_LEN_STR".
         AsmStringSize: size_t,
         Constraints: *const c_uchar, // See "PTR_LEN_STR".
@@ -958,11 +958,11 @@ unsafe extern "C" {
         ParamTypes: *const Type<'ll>,
         ParamCount: c_uint,
         IsVarArg: Bool,
-    ) -> Type<'ll>;
-    pub(crate) fn LLVMCountParamTypes<'ll>(FunctionTy: Type<'ll>) -> c_uint;
-    pub(crate) fn LLVMGetParamTypes<'ll>(FunctionTy: Type<'ll>, Dest: *mut Type<'ll>);
-    pub(crate) fn LLVMGetReturnType<'ll>(FunctionTy: Type<'ll>) -> Type<'ll>;
-    pub(crate) fn LLVMIsFunctionVarArg<'ll>(FunctionTy: Type<'ll>) -> Bool;
+    ) -> FunctionSignature<'ll>;
+    pub(crate) fn LLVMCountParamTypes<'ll>(FunctionTy: FunctionSignature<'ll>) -> c_uint;
+    pub(crate) fn LLVMGetParamTypes<'ll>(FunctionTy: FunctionSignature<'ll>, Dest: *mut Type<'ll>);
+    pub(crate) fn LLVMGetReturnType<'ll>(FunctionTy: FunctionSignature<'ll>) -> Type<'ll>;
+    pub(crate) fn LLVMIsFunctionVarArg<'ll>(FunctionTy: FunctionSignature<'ll>) -> Bool;
 
     // Operations on struct types
     pub(crate) fn LLVMStructTypeInContext<'ll>(
@@ -1163,21 +1163,21 @@ unsafe extern "C" {
         NameLen: c_uint,
         Value: *const c_uchar, // See "PTR_LEN_STR".
         ValueLen: c_uint,
-    ) -> &'ll Attribute;
+    ) -> Attribute<'ll>;
 
     // Operations on functions
     pub(crate) fn LLVMSetFunctionCallConv<'ll>(Fn: Value<'ll>, CC: c_uint);
     pub(crate) fn LLVMAddFunction<'ll>(
         Mod: Module<'ll>,
         Name: *const c_char,
-        FunctionTy: Type<'ll>,
+        FunctionTy: FunctionSignature<'ll>,
     ) -> Value<'ll>;
     pub(crate) fn LLVMDeleteFunction<'ll>(Fn: Value<'ll>);
     pub(crate) fn LLVMGetOrInsertFunction<'ll>(
         M: Module<'ll>,
         Name: *const c_uchar, // See "PTR_LEN_STR".
         NameLen: size_t,
-        FunctionTy: Type<'ll>,
+        FunctionTy: FunctionSignature<'ll>,
     ) -> Value<'ll>;
 
     // Operations about llvm intrinsics
@@ -1672,6 +1672,11 @@ unsafe extern "C" {
         Index: c_uint,
         Name: *const c_char,
     ) -> Value<'ll>;
+    pub(crate) fn LLVMBuildFreeze<'ll>(
+        B: &Builder<'ll>,
+        Val: Value<'ll>,
+        Name: *const c_char,
+    ) -> Value<'ll>;
 
     // Atomic Operations
     pub(crate) fn LLVMBuildAtomicCmpXchg<'ll>(
@@ -1742,7 +1747,7 @@ unsafe extern "C" {
 
     pub(crate) fn LLVMBuildCallWithOperandBundles<'ll>(
         B: &Builder<'ll>,
-        Ty: Type<'ll>,
+        Ty: FunctionSignature<'ll>,
         Fn: Value<'ll>,
         Args: *const Value<'ll>,
         NumArgs: c_uint,
@@ -1752,7 +1757,7 @@ unsafe extern "C" {
     ) -> Value<'ll>;
     pub(crate) fn LLVMBuildInvokeWithOperandBundles<'ll>(
         B: &Builder<'ll>,
-        Ty: Type<'ll>,
+        Ty: FunctionSignature<'ll>,
         Fn: Value<'ll>,
         Args: *const Value<'ll>,
         NumArgs: c_uint,
@@ -1764,7 +1769,7 @@ unsafe extern "C" {
     ) -> Value<'ll>;
     pub(crate) fn LLVMBuildCallBr<'ll>(
         B: &Builder<'ll>,
-        Ty: Type<'ll>,
+        Ty: FunctionSignature<'ll>,
         Fn: Value<'ll>,
         DefaultDest: &'ll BasicBlock,
         IndirectDests: *const &'ll BasicBlock,
@@ -1874,7 +1879,7 @@ unsafe extern "C" {
 
     pub(crate) fn LLVMDIBuilderCreatePointerType<'ll>(
         Builder: &DIBuilder<'ll>,
-        PointeeTy: &'ll Metadata,
+        PointeeTy: Option<&'ll Metadata>,
         SizeInBits: u64,
         AlignInBits: u32,
         AddressSpace: c_uint, // (optional DWARF address space; default is 0)
@@ -2071,39 +2076,39 @@ unsafe extern "C" {
     pub(crate) fn LLVMRustCreateAttrNoValue<'ll>(
         C: Context<'ll>,
         attr: AttributeKind,
-    ) -> &'ll Attribute;
-    pub(crate) fn LLVMRustCreateAlignmentAttr<'ll>(C: Context<'ll>, bytes: u64) -> &'ll Attribute;
+    ) -> Attribute<'ll>;
+    pub(crate) fn LLVMRustCreateAlignmentAttr<'ll>(C: Context<'ll>, bytes: u64) -> Attribute<'ll>;
     pub(crate) fn LLVMRustCreateDereferenceableAttr<'ll>(
         C: Context<'ll>,
         bytes: u64,
-    ) -> &'ll Attribute;
+    ) -> Attribute<'ll>;
     pub(crate) fn LLVMRustCreateDereferenceableOrNullAttr<'ll>(
         C: Context<'ll>,
         bytes: u64,
-    ) -> &'ll Attribute;
-    pub(crate) fn LLVMRustCreateByValAttr<'ll>(C: Context<'ll>, ty: Type<'ll>) -> &'ll Attribute;
-    pub(crate) fn LLVMRustCreateByRefAttr<'ll>(C: Context<'ll>, ty: Type<'ll>) -> &'ll Attribute;
+    ) -> Attribute<'ll>;
+    pub(crate) fn LLVMRustCreateByValAttr<'ll>(C: Context<'ll>, ty: Type<'ll>) -> Attribute<'ll>;
+    pub(crate) fn LLVMRustCreateByRefAttr<'ll>(C: Context<'ll>, ty: Type<'ll>) -> Attribute<'ll>;
     pub(crate) fn LLVMRustCreateStructRetAttr<'ll>(
         C: Context<'ll>,
         ty: Type<'ll>,
-    ) -> &'ll Attribute;
+    ) -> Attribute<'ll>;
     pub(crate) fn LLVMRustCreateElementTypeAttr<'ll>(
         C: Context<'ll>,
         ty: Type<'ll>,
-    ) -> &'ll Attribute;
-    pub(crate) fn LLVMRustCreateUWTableAttr<'ll>(C: Context<'ll>, async_: bool) -> &'ll Attribute;
+    ) -> Attribute<'ll>;
+    pub(crate) fn LLVMRustCreateUWTableAttr<'ll>(C: Context<'ll>, async_: bool) -> Attribute<'ll>;
     pub(crate) fn LLVMRustCreateAllocSizeAttr<'ll>(
         C: Context<'ll>,
         size_arg: u32,
-    ) -> &'ll Attribute;
+    ) -> Attribute<'ll>;
     pub(crate) fn LLVMRustCreateAllocKindAttr<'ll>(
         C: Context<'ll>,
         size_arg: u64,
-    ) -> &'ll Attribute;
+    ) -> Attribute<'ll>;
     pub(crate) fn LLVMRustCreateMemoryEffectsAttr<'ll>(
         C: Context<'ll>,
         effects: MemoryEffects,
-    ) -> &'ll Attribute;
+    ) -> Attribute<'ll>;
     /// ## Safety
     /// - Each of `LowerWords` and `UpperWords` must point to an array that is
     ///   long enough to fully define an integer of size `NumBits`, i.e. each
@@ -2115,13 +2120,13 @@ unsafe extern "C" {
         NumBits: c_uint,
         LowerWords: *const u64,
         UpperWords: *const u64,
-    ) -> &'ll Attribute;
+    ) -> Attribute<'ll>;
 
     // Operations on functions
     pub(crate) fn LLVMRustAddFunctionAttributes<'ll>(
         Fn: Value<'ll>,
         index: c_uint,
-        Attrs: *const &'ll Attribute,
+        Attrs: *const Attribute<'ll>,
         AttrsLen: size_t,
     );
 
@@ -2129,7 +2134,7 @@ unsafe extern "C" {
     pub(crate) fn LLVMRustAddCallSiteAttributes<'ll>(
         Instr: Value<'ll>,
         index: c_uint,
-        Attrs: *const &'ll Attribute,
+        Attrs: *const Attribute<'ll>,
         AttrsLen: size_t,
     );
 
@@ -2187,7 +2192,7 @@ unsafe extern "C" {
     pub(crate) fn LLVMRustPrintStatisticsJSON(OutStr: &RustString);
 
     pub(crate) fn LLVMRustInlineAsmVerify<'ll>(
-        Ty: Type<'ll>,
+        Ty: FunctionSignature<'ll>,
         Constraints: *const c_uchar, // See "PTR_LEN_STR".
         ConstraintsLen: size_t,
     ) -> bool;
@@ -2423,7 +2428,7 @@ unsafe extern "C" {
         Builder: &DIBuilder<'a>,
         CountNode: Option<&'a Metadata>,
         LB: &'a Metadata,
-        UB: &'a Metadata,
+        UB: Option<&'a Metadata>,
         Stride: Option<&'a Metadata>,
     ) -> &'a Metadata;
 
@@ -2443,6 +2448,9 @@ unsafe extern "C" {
         Location: &'a DILocation,
         BD: c_uint,
     ) -> Option<&'a DILocation>;
+
+    /// As of LLVM 22 there is no corresponding LLVM-C function.
+    pub(crate) fn LLVMRustGetDISubprogram<'a>(Scope: &'a DIScope) -> &'a DISubprogram;
 
     pub(crate) fn LLVMRustWriteTypeToString<'ll>(Type: Type<'ll>, s: &RustString);
     pub(crate) fn LLVMRustWriteValueToString<'ll>(value_ref: Value<'ll>, s: &RustString);
@@ -2563,6 +2571,7 @@ unsafe extern "C" {
         syms: *const *const c_char,
         len: size_t,
     );
+    pub(crate) fn LLVMRustRunFatLtoCleanup<'ll>(M: Module<'ll>);
 
     pub(crate) fn LLVMRustWriteTwineToString(T: &Twine, s: &RustString);
 

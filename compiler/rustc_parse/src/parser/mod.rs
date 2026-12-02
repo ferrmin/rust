@@ -883,6 +883,10 @@ impl<'a> Parser<'a> {
                             break;
                         }
                         Err(mut expect_err) => {
+                            if !self.may_recover() {
+                                return Err(expect_err);
+                            }
+
                             let sp = self.prev_token.span.shrink_to_hi();
                             let token_str = pprust::token_kind_to_string(&exp.tok);
 
@@ -1444,6 +1448,17 @@ impl<'a> Parser<'a> {
             self.bump();
             TokenTree::Token(self.prev_token, prev_spacing)
         }
+    }
+
+    /// Clone the enclosing [`TokenTree::Delimited`].
+    ///
+    /// Panics if outside delimiters.
+    ///
+    /// Temporary method, only to be used by the declarative macro parser.
+    //
+    // FIXME(@bal-e): Remove once macro parsing stops using it, or improve it.
+    pub fn clone_enclosing_delim(&self) -> TokenTree {
+        self.token_cursor.clone_enclosing_delim()
     }
 
     pub fn parse_tokens(&mut self) -> TokenStream {

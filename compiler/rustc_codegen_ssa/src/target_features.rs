@@ -275,10 +275,10 @@ fn parse_rust_feature_list<'a>(
 /// used for diagnostic purposes only.
 ///
 /// `target_base_has_feature` should check whether the given feature (a Rust feature name!) is
-/// enabled in the "base" target machine, i.e., without applying `-Ctarget-feature`. Note that LLVM
-/// may consider features to be implied that we do not and vice-versa. We want `cfg` to be entirely
-/// consistent with Rust feature implications, and thus only consult LLVM to expand the target CPU
-/// to target features.
+/// enabled in the "base" target machine, i.e., without applying
+/// `-Ctarget-feature`/`-Zllvm-target-feature`. Note that LLVM may consider features to be implied
+/// that we do not and vice-versa. We want `cfg` to be entirely consistent with Rust feature
+/// implications, and thus only consult LLVM to expand the target CPU to target features.
 ///
 /// We do not have to worry about RUSTC_SPECIFIC_FEATURES here, those are handled elsewhere.
 pub fn internal_target_features<'a, const N: usize>(
@@ -442,15 +442,10 @@ pub fn target_spec_to_backend_features<'a>(
     sess: &'a EarlySession,
     mut extend_backend_features: impl FnMut(&'a str, /* enable */ bool),
 ) {
-    // This check handles SM versions that defaults (by LLVM) to unsupported (by Rust) PTX ISA versions.
-    // sm_70, sm_72 and sm_75 defaults to PTX ISA versions with major version 6, while sm_80 default to 7.0
-    if sess.target.arch == Arch::Nvptx64
-        && matches!(
-            sess.opts.cg.target_cpu.as_deref(),
-            None | Some("sm_70") | Some("sm_72") | Some("sm_75")
-        )
-    {
-        extend_backend_features("ptx70", true);
+    let cpu = sess.opts.cg.target_cpu.as_deref().unwrap_or(&sess.target.cpu);
+
+    for &feature in sess.target.additional_features_for_cpu(cpu) {
+        extend_backend_features(feature, true);
     }
 
     // Compute implied features
