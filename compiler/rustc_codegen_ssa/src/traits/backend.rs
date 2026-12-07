@@ -41,7 +41,7 @@ pub trait CodegenBackend {
         (
             Default::default(),
             TargetConfig {
-                internal_target_features: Default::default(),
+                rust_target_features: Default::default(),
                 // `true` is used as a default so backends need to acknowledge when they do not
                 // support the float types, rather than accidentally quietly skipping all tests.
                 has_reliable_f16: true,
@@ -103,14 +103,18 @@ pub trait CodegenBackend {
 
     fn codegen_crate<'tcx>(&self, tcx: TyCtxt<'tcx>) -> Box<dyn Any>;
 
-    /// This is called on the returned `Box<dyn Any>` from [`codegen_crate`](Self::codegen_crate)
-    ///
-    /// # Panics
-    ///
-    /// Panics when the passed `Box<dyn Any>` was not returned by [`codegen_crate`](Self::codegen_crate).
+    /// This is called on the returned `Box<dyn Any>` from [`codegen_crate`](Self::codegen_crate).
     fn join_codegen(
         &self,
         ongoing_codegen: Box<dyn Any>,
+        sess: &Session,
+        incr_comp_session: Option<&mut IncrCompSession>,
+    ) -> Box<dyn Any>;
+
+    /// This is called on the returned `Box<dyn Any>` from [`join_codegen`](Self::join_codegen).
+    fn perform_lto(
+        &self,
+        pending_lto: Box<dyn Any>,
         sess: &Session,
         incr_comp_session: Option<&mut IncrCompSession>,
         crate_info: &CrateInfo,

@@ -225,7 +225,7 @@ impl CodegenBackend for MiriCodegenBackend {
 
         let (_init, native_target_config) = self.native.init(sess);
         let config = TargetConfig {
-            internal_target_features: native_target_config.internal_target_features,
+            rust_target_features: native_target_config.rust_target_features,
 
             // The basic types and ABI always work.
             has_reliable_f16b: true,
@@ -260,9 +260,18 @@ impl CodegenBackend for MiriCodegenBackend {
         ongoing_codegen: Box<dyn Any>,
         sess: &Session,
         incr_comp_session: Option<&mut rustc_middle::dep_graph::IncrCompSession>,
+    ) -> Box<dyn Any> {
+        self.dummy.join_codegen(ongoing_codegen, sess, incr_comp_session)
+    }
+
+    fn perform_lto(
+        &self,
+        pending_lto: Box<dyn Any>,
+        sess: &Session,
+        incr_comp_session: Option<&mut rustc_middle::dep_graph::IncrCompSession>,
         crate_info: &CrateInfo,
     ) -> CompiledModules {
-        self.dummy.join_codegen(ongoing_codegen, sess, incr_comp_session, crate_info)
+        self.dummy.perform_lto(pending_lto, sess, incr_comp_session, crate_info)
     }
 
     fn link(

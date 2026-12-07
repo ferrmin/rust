@@ -195,7 +195,7 @@ impl CommandLineStep for Std {
             return None;
         }
 
-        // Reuse std for `--keep-stage-std` if it was built before, otherwise build it.
+        // Reuse std for `--keep-stage` and `--keep-stage-std` if it was built before, otherwise build it.
         if (builder.config.keep_stage.contains(&build_compiler.stage)
             || builder.config.keep_stage_std.contains(&build_compiler.stage))
             && build_stamp::libstd_stamp(builder, build_compiler, target).path().exists()
@@ -1386,9 +1386,8 @@ fn rustc_cargo_env(builder: &Builder<'_>, cargo: &mut Cargo, target: TargetSelec
 
     let nightly = builder.config.channel == "nightly" || builder.config.channel == "dev";
     if nightly {
-        // We want to enable Polonius Alpha and Next Trait Solver by default on nighty
+        // We want to enable Polonius Alpha by default on nighty
         cargo.env("CFG_DEFAULT_POLONIUS_NEXT", "1");
-        cargo.env("CFG_DEFAULT_NEXT_SOLVER_GLOBALLY", "1");
         // Enable 2 threads for the parallel frontend by default on nightly
         cargo.env("CFG_DEFAULT_FRONTEND_JOBS", "2");
     }
